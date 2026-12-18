@@ -1,5 +1,7 @@
 package enit.flight.repository;
 
+import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -7,7 +9,13 @@ import java.util.UUID;
 import javax.enterprise.context.ApplicationScoped;
 import javax.inject.Inject;
 import javax.persistence.EntityManager;
+import javax.persistence.TypedQuery;
 import javax.transaction.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.Map;
+import javax.persistence.TypedQuery;
 
 import enit.flight.domain.Vol;
 
@@ -19,16 +27,32 @@ public class VolRepository {
     EntityManager em;
 
     
-    public List<Vol> findPage(int page, int size, String champTri, boolean croissant) {
-        String ordre = croissant ? "asc" : "desc";
-        return em.createQuery("from Vol v order by v." + champTri + " " + ordre + ", v.id", Vol.class)
-                .setFirstResult(page * size)
-                .setMaxResults(size)
-                .getResultList();
+    public List<Vol> findPage(LocalDateTime debut, LocalDateTime fin, int page, int size, String champTri, boolean croissant) {
+        StringBuilder jpql = new StringBuilder("from Vol v where 1 = 1");
+        Map<String, Object> params = new HashMap<>();
+        if (debut != null) {
+            jpql.append(" and v.dateDepart >= :debut and v.dateDepart < :fin");
+            params.put("debut", debut);
+            params.put("fin", fin);
+        }
+        jpql.append(" order by v.").append(champTri).append(croissant ? " asc" : " desc").append(", v.id");
+
+        TypedQuery<Vol> q = em.createQuery(jpql.toString(), Vol.class);
+        params.forEach(q::setParameter);
+        return q.setFirstResult(page * size).setMaxResults(size).getResultList();
     }
 
-    public long count() {
-        return em.createQuery("select count(v) from Vol v", Long.class).getSingleResult();
+    public long count(LocalDateTime debut, LocalDateTime fin) {
+        StringBuilder jpql = new StringBuilder("select count(v) from Vol v where 1 = 1");
+        Map<String, Object> params = new HashMap<>();
+        if (debut != null) {
+            jpql.append(" and v.dateDepart >= :debut and v.dateDepart < :fin");
+            params.put("debut", debut);
+            params.put("fin", fin);
+        }
+        TypedQuery<Long> q = em.createQuery(jpql.toString(), Long.class);
+        params.forEach(q::setParameter);
+        return q.getSingleResult();
     }
 
     public Optional<Vol> findById(UUID id) {

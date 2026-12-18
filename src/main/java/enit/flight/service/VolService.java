@@ -1,9 +1,12 @@
 package enit.flight.service;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
+import org.jboss.logging.Logger;
 import javax.enterprise.context.ApplicationScoped;
 import javax.inject.Inject;
 
@@ -19,11 +22,13 @@ import enit.flight.repository.VolRepository;
 @ApplicationScoped
 public class VolService {
 
+    private static final Logger LOG = Logger.getLogger(VolService.class);
     public static final int TAILLE_MAX = 100;
 
     private static final Map<String, String> CHAMPS_TRI = Map.of(
             "numeroVol", "numeroVol",
             "siegesDisponibles", "siegesDisponibles",
+            "dateDepart", "dateDepart",
             "id", "id");
 
     @Inject
@@ -33,14 +38,26 @@ public class VolService {
         if (repo.existsByNumeroVol(req.numeroVol())) {
             throw new EntityAlreadyExistsException("Le vol " + req.numeroVol() + " existe déjà");
         }
-        return repo.insert(new Vol(UUID.randomUUID(), req.numeroVol(), req.siegesDisponibles()));
-    }
+        Vol vol = repo.insert(new Vol(UUID.randomUUID(), req.numeroVol(), req.siegesDisponibles(), req.dateDepart()));
+        LOG.infof("Vol cree : %s (id=%s, sieges=%d)", vol.getNumeroVol(), vol.getId(), vol.getSiegesDisponibles());
+        return vol;    }
 
     public Vol consulter(String volId) throws EntityNotFoundException, InvalidDataException {
         return repo.findById(parseId(volId)).orElseThrow(() -> new EntityNotFoundException("Vol introuvable"));
     }
 
-    public PageResponse<VolResponse> lister(String pageStr, String sizeStr, String sort) throws InvalidDataException {
+    public PageResponse<VolResponse> lister(String pageStr, String sizeStr, String sort, String dateStr)
+            throws InvalidDataException {
+        LocalDateTime debut = null;
+        LocalDateTime fin = null;
+        if (dateStr != null && !dateStr.isBlank()) {
+            try {
+                debut = LocalDate.parse(dateStr.trim()).atStartOfDay();   // 2027-01-15 -> 2027-01-15T00:00
+                fin = debut.plusDays(1);                                   // jusqu'au lendemain 00:00
+            } catch (DateTimeParseException e) {
+                throw new InvalidDataException("Date invalide (format AAAA-MM-JJ)");
+            }
+        }
         int page = parseEntier(pageStr, "page");
         int size = parseEntier(sizeStr, "size");
         if (page < 0) {
@@ -49,13 +66,12 @@ public class VolService {
         if (size < 1) {
             throw new InvalidDataException("size doit être supérieur ou égal à 1");
         }
-        size = Math.min(size, TAILLE_MAX); // taille maximale fixee
+        size = Math.min(size, TAILLE_MAX); 
 
         String[] morceaux = sort.split(",");
         String champ = CHAMPS_TRI.get(morceaux[0].trim());
         if (champ == null) {
-            throw new InvalidDataException("Champ de tri invalide (numeroVol, siegesDisponibles ou id)");
-        }
+            throw new InvalidDataException("Champ de tri invalide (numeroVol, siegesDisponibles, dateDepart ou id)");        }
         boolean croissant = true;
         if (morceaux.length > 1) {
             String sens = morceaux[1].trim().toLowerCase();
@@ -65,8 +81,8 @@ public class VolService {
             croissant = sens.equals("asc");
         }
 
-        List<VolResponse> contenu = repo.findPage(page, size, champ, croissant).stream().map(VolResponse::new).toList();
-        long total = repo.count();
+        List<VolResponse> contenu = repo.findPage(debut, fin, page, size, champ, croissant).stream().map(VolResponse::new).toList();
+        long total = repo.count(debut, fin);
         int totalPages = (int) Math.ceil((double) total / size);
         return new PageResponse<>(contenu, page, size, total, totalPages);
     }
@@ -80,12 +96,16 @@ public class VolService {
         }
         vol.setNumeroVol(req.numeroVol());
         vol.setSiegesDisponibles(req.siegesDisponibles());
-        return repo.update(vol);
-    }
+        vol.setDateDepart(req.dateDepart());
+        Vol modifie = repo.update(vol);
+        LOG.infof("Vol modifie : %s (id=%s, sieges=%d)", modifie.getNumeroVol(), modifie.getId(),
+                modifie.getSiegesDisponibles());
+        return modifie;    }
 
     public void supprimer(String volId) throws EntityNotFoundException, InvalidDataException {
         Vol vol = repo.findById(parseId(volId)).orElseThrow(() -> new EntityNotFoundException("Vol introuvable"));
         repo.delete(vol);
+        LOG.infof("Vol supprime : %s (id=%s)", vol.getNumeroVol(), vol.getId());
     }
 
     private UUID parseId(String id) throws InvalidDataException {
